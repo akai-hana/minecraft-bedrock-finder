@@ -4,7 +4,7 @@
 
 ###### Find any bedrock pattern blazingly fast.
 
-<img width="500" alt="image" src="https://github.com/user-attachments/assets/e7adb365-d5f3-44b5-b516-2eaff2739b69"/>
+<img width="500" alt="image" src="https://github.com/user-attachments/assets/4213b9ec-0a79-4f60-a6cb-01e32b10de02"/>
 
 </div>
 
