@@ -50,39 +50,39 @@ Now you can then execute it by doing:
 
 ## Lore
 
-This project started as a Rust port of [Developer-Mike's Minecraft Bedrock Formation Finder](https://github.com/Developer-Mike/Minecraft-Bedrock-Formation-Finder-1.18).
+This project started as the idea to make a Rust port of [Developer-Mike's Minecraft Bedrock Formation Finder](https://github.com/Developer-Mike/Minecraft-Bedrock-Formation-Finder-1.18), for better performance.
 
-Now, it could be considered entirely its own thing, featuring many new, very juicy features.
+Now, since his implementation was done entirely using OOP, I decided to rewrite it basically from scratch, in order to achieve better performance, so consider this repo its own thing, featuring many new, very juicy features. I did get bits and pieces from Mike's code though, so I am thankful to thee. 
 
 ## Features
 
 ### GUI
 
-Most prominently, this program offers an intuitive GUI to search the bedrock patterns.
+Most prominently, this program offers a graphical and intuitive UI to point-and-click the bedrock patterns to search.
 
-(Photo (im too lazy ill do this later))
+_(See photo at the top for reference)_
 
-The GUI is written using Iced, a library to make GUIs in Rust (the same library the guys at System76 use to write their COSMIC desktop)
+The GUI is written using Iced, a library to make GUIs in Rust. I picked it because it's the same library the guys at System76 use to write their COSMIC desktop, so I was interested because of that.
 
 ### GPU Acceleration
 
-This program offers two modes of computing the pattern searches: though CPU or GPU. 
+This program offers two modes of computing the pattern searches: CPU- or GPU-based. 
 
-GPU acceleration speeds the searches nearly tenfold as compared to CPU mode _(depending on your GPU, but mostly the same),_ so it is advised to check the checkbox on the interface.
+GPU acceleration speeds the searches nearly tenfold as compared to CPU mode _(specs and concrete tests on the next section; results depend on ur specs),_ so it is advised to check this option if you can.
 
-Regardless, the CPU mode this program offers the is already way, WAY faster and plenty more optimized in comparison to the competition, completely decimating it in the process *(concrete benchmarks below if interested).*
+Regardless, the CPU-based computation this program offers is already way, WAY faster and plenty more optimized in comparison to the competition, completely decimating it in the process _(again, see benchmarks)._
 
-As an example, Developer-Mike's (originally this program's fork) version works really well, but since it was written in Java, and the search computation logic relies on OOP, the searches are inherently slow. In comparison, this program is written in Rust, and offers multi-threading, parallelism, and GPU acceleration, making the search absurdly fast.
+As an example, Developer-Mike's version works really well, but since it was written in Java, and as I said above the search computation logic relies on OOP, the searches are inherently _slow_. In comparison, this program is written in Rust, and offers multi-threading, parallelism, GPU acceleration, yada yada, making the search _absurdly_ fast.
 
-(Benchmarks of stuff (im still lazy))
+(Benchmarks of stuff (im still too lazy, i promise ill do these later))
 
 ---
 
 ## Benchmarks
 
 > [!WARNING]
-> These benchmarks are outdated.
-> Once they are updated, you won't see this warning anymore. Until then, please wait a bit.
+> This section is just an empty template. I still need to fill it up with the data.
+> Once this is updated, you won't see this warning anymore. Until then, please wait a bit, and trust me on that this program is WAY faster than alternatives.
 
 Performance comparison between the original Java implementation and this Rust port. All times are `real` wall-clock time recorded with the shell `time` builtin. The Rust binary was compiled with `cargo build --release`. Each command was run cold (no warm JVM, no OS file cache).
 
@@ -227,11 +227,9 @@ time ./target/release/bedrockformation 556677889 -10000:-10000 roof \
 | 5 | Six blocks, roof, origin | | | |
 | 6 | Six blocks, roof, distant/negative | | | |
 
-> **Note on JVM warmup:** all times include JVM startup (~200-400 ms depending on JRE). For long searches (tests 5-6) this is negligible; for the trivial test 2 it will dominate the Java number. This reflects real-world cold-start cost and is intentional.
-
 ---
 
 ## Credits
 
 - [Developer-Mike](https://github.com/Developer-Mike) for the original Java implementation and RNG reverse-engineering
-- Rust port, bug fixes, performance work, GUI, GPU acceleration, and everything else in-between by [akai-hana](https://github.com/akai-hana) <sub>*AKA. me :-)*</sub> and commisioned by [More$!@#%](https://github.com/MoreOrgasm) <sub>sorry, not allowed to spell that one :-(</sub>https://github.com/MoreOrgasm
+- Rust port, bug fixes, performance work, GUI, GPU acceleration, and everything else in-between by [akai-hana](https://github.com/akai-hana) <sub>*AKA. me :-)*</sub> and commisioned by [More$!@#%](https://github.com/MoreOrgasm) <sub>sorry, not allowed to spell that one :-(</sub>
