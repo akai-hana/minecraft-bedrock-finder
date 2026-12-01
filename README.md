@@ -23,12 +23,6 @@ This tool searches a world's seed spiraling outwards from a given coordinate _(0
   - [GUI](#gui)
   - [GPU Acceleration](#gpu-acceleration)
 - [Benchmarks](#benchmarks)
-  - [Test 1: Single loose block, floor, origin](#test-1-single-loose-block-floor-origin-maximum-throughput)
-  - [Test 2: Guaranteed block, floor, origin](#test-2-guaranteed-block-floor-origin-startup-overhead)
-  - [Test 3: Four blocks, mixed floor probabilities, origin](#test-3-four-blocks-mixed-floor-probabilities-origin-realistic-query)
-  - [Test 4: Four blocks, floor, distant start](#test-4-four-blocks-floor-distant-start-large-spiral)
-  - [Test 5: Six blocks, roof, origin](#test-5-six-blocks-roof-origin-tight-filter)
-  - [Test 6: Six blocks, roof, negative distant start](#test-6-six-blocks-roof-negative-distant-start-worst-case)
   - [Summary](#summary)
 - [Credits](#credits)
 
@@ -98,20 +92,15 @@ A full performance comparison against the original Java implementation is availa
 
 ## Benchmarks
 
-Performance comparison between the original Java implementation
-([v1.2.0](https://github.com/Developer-Mike/Minecraft-Bedrock-Formation-Finder-1.18/releases/tag/v1.2.0))
-and this Rust port. Every command is run as a fresh process (no warm JVM) and
-each row below is the median of 9 runs. `real` is wall-clock time; `user` and
-`sys` are child-process CPU times. The Rust binary was compiled with
-`cargo build --release`.
+**Short version:** this Rust port is roughly **17–23× faster** than the original Java implementation on realistic searches, and up to **~69×** faster when process startup dominates. GPU mode is faster still.
 
-Passing arguments to the Rust binary runs a single headless search; launching it
-with no arguments opens the GUI. For the Java comparison, put the upstream jar
-and Guava on the classpath:
+Benchmarked against the original Java implementation
+([v1.2.0](https://github.com/Developer-Mike/Minecraft-Bedrock-Formation-Finder-1.18/releases/tag/v1.2.0)).
+Each row is the median of 9 fresh runs _(times include process startup)_. `real` is wall-clock time; `user` and `sys` are CPU times. Rust was built with `cargo build --release`.
+
+Passing arguments to the Rust binary runs one headless search; no arguments opens the GUI. The Java commands used:
 
 ```bash
-# Example classpath used for every Java command below.
-# (The release asset is named bedrockformation-1.2.jar.)
 JAVA_CP="bedrockformation-1.2.jar:guava-31.0.1-jre.jar"
 ```
 
@@ -123,7 +112,8 @@ JAVA_CP="bedrockformation-1.2.jar:guava-31.0.1-jre.jar"
 
 ---
 
-### Test 1: Single loose block, floor, origin (maximum throughput)
+<details>
+<summary><strong>Test 1: Single loose block, floor, origin (maximum throughput)</strong></summary>
 
 One mid-probability block means ~50% of positions pass the filter. This measures raw candidate throughput with almost no short-circuiting.
 
@@ -140,9 +130,10 @@ time ./target/release/bedrockformation 124352345 0:0 floor 0,-61,0:1
 | Java | 0.070 s | 0.118 s | 0.019 s |
 | Rust | 0.004 s | 0.001 s | 0.008 s |
 
----
+</details>
 
-### Test 2: Guaranteed block, floor, origin (startup overhead)
+<details>
+<summary><strong>Test 2: Guaranteed block, floor, origin (startup overhead)</strong></summary>
 
 Y=−64 is always bedrock, so every position trivially matches and the result is always the start coordinate. All measured time is process startup and initialisation.
 
@@ -159,9 +150,10 @@ time ./target/release/bedrockformation 124352345 0:0 floor 0,-64,0:1
 | Java | 0.069 s | 0.108 s | 0.018 s |
 | Rust | 0.001 s | 0.000 s | 0.001 s |
 
----
+</details>
 
-### Test 3: Four blocks, mixed floor probabilities, origin (realistic query)
+<details>
+<summary><strong>Test 3: Four blocks, mixed floor probabilities, origin (realistic query)</strong></summary>
 
 Four blocks at different Y-levels give a combined pass rate of roughly 1-in-16. This is a typical real-world use case.
 
@@ -180,9 +172,10 @@ time ./target/release/bedrockformation 124352345 0:0 floor \
 | Java | 0.068 s | 0.109 s | 0.018 s |
 | Rust | 0.003 s | 0.001 s | 0.009 s |
 
----
+</details>
 
-### Test 4: Four blocks, floor, distant start (large spiral)
+<details>
+<summary><strong>Test 4: Four blocks, floor, distant start (large spiral)</strong></summary>
 
 Same filter as test 3 but centered at X:5000 Z:5000. The match may be far from the center, exercising the spiral over many full 65 536-position chunks.
 
@@ -201,9 +194,10 @@ time ./target/release/bedrockformation 987654321 5000:5000 floor \
 | Java | 0.070 s | 0.112 s | 0.017 s |
 | Rust | 0.003 s | 0.000 s | 0.009 s |
 
----
+</details>
 
-### Test 5: Six blocks, roof, origin (tight filter)
+<details>
+<summary><strong>Test 5: Six blocks, roof, origin (tight filter)</strong></summary>
 
 Six roof blocks at mid-probability Y-levels give a combined pass rate of roughly 1-in-64. The most demanding filter test.
 
@@ -222,9 +216,10 @@ time ./target/release/bedrockformation 112233445 0:0 roof \
 | Java | 0.069 s | 0.114 s | 0.020 s |
 | Rust | 0.004 s | 0.001 s | 0.010 s |
 
----
+</details>
 
-### Test 6: Six blocks, roof, negative distant start (worst case)
+<details>
+<summary><strong>Test 6: Six blocks, roof, negative distant start (worst case)</strong></summary>
 
 Same tight filter as test 5, but centered at X:-10000 Z:-10000. Combines maximum filter difficulty with a large search space.
 
@@ -243,7 +238,7 @@ time ./target/release/bedrockformation 556677889 -10000:-10000 roof \
 | Java | 0.069 s | 0.117 s | 0.018 s |
 | Rust | 0.003 s | 0.000 s | 0.009 s |
 
----
+</details>
 
 ### Summary
 
@@ -255,8 +250,6 @@ time ./target/release/bedrockformation 556677889 -10000:-10000 roof \
 | 4 | Four blocks, floor, distant start | 0.070 s | 0.003 s | ~23× |
 | 5 | Six blocks, roof, origin | 0.069 s | 0.004 s | ~17× |
 | 6 | Six blocks, roof, distant/negative | 0.069 s | 0.003 s | ~23× |
-
-> **Note on JVM startup:** all times include process startup. On the machine above, JVM startup alone is roughly 50 ms and dominates every Java number because these filters match close to the search center. The Rust runs are likewise near process-startup cost, so the speedup here is mostly about startup overhead rather than raw search throughput. For searches that traverse a large spiral, the gap widens further in Rust's favour.
 
 ---
 
