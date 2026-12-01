@@ -198,6 +198,10 @@ pub struct App {
     /// Last known logical window size, used by `Message::FitToWindow` and the
     /// automatic resize handler. Defaults to the startup window size.
     window_size:   (f32, f32),
+    /// Use only non-Vulkan wgpu backends (Metal/DX12/WebGPU/GL). This is a
+    /// compatibility fallback for systems where the Vulkan driver is missing
+    /// or broken but another GPU backend still works.
+    gpu_compat:    bool,
     /// Cached spiral shell number `L` for the current search's progress
     /// label, updated incrementally in `Message::SearchProgress` so the
     /// per-callback handler doesn't need to call `sqrt` every time.
@@ -487,6 +491,7 @@ impl Default for App {
             area_label_next_thresh: 1,
             gpu_init: GpuInitState::NotProbed,
             use_gpu:  false,
+            gpu_compat: false,
             pending_gpu_enable: false,
         }
     }
@@ -522,6 +527,9 @@ pub enum Message {
     DupCountChanged(String),
     /// Toggle whether the GPU compute path is used for the coarse search.
     ToggleGpu(bool),
+    /// Toggle non-Vulkan GPU backends for systems whose Vulkan driver is
+    /// unavailable or broken.
+    ToggleGpuCompat(bool),
     /// Result of an async GPU probe triggered by first enabling `ToggleGpu`.
     /// `None` means no compatible GPU adapter/device was found.
     GpuInitialized(Option<Arc<GpuContext>>),
@@ -715,6 +723,28 @@ impl Application for App {
                 Command::none()
             }
 
+            Message::ToggleGpuCompat(v) => {
+                self.gpu_compat = v;
+                // A live context was created for the old backend choice; drop
+                // it and, if the user had GPU search enabled, probe again with
+                // the new preference.
+                if !matches!(self.gpu_init, GpuInitState::Probing) {
+                    let reenable = self.use_gpu;
+                    self.gpu_init = GpuInitState::NotProbed;
+                    self.use_gpu = false;
+                    if reenable {
+                        self.gpu_init = GpuInitState::Probing;
+                        self.pending_gpu_enable = true;
+                        let compat = self.gpu_compat;
+                        return Command::perform(
+                            async move { GpuContext::new(compat).await.map(Arc::new) },
+                            Message::GpuInitialized,
+                        );
+                    }
+                }
+                Command::none()
+            }
+
             Message::ToggleGpu(v) => {
                 if !v {
                     self.use_gpu = false;
@@ -749,8 +779,9 @@ impl Application for App {
                         // completes successfully.
                         self.gpu_init = GpuInitState::Probing;
                         self.pending_gpu_enable = true;
+                        let compat = self.gpu_compat;
                         Command::perform(
-                            async { GpuContext::new().await.map(Arc::new) },
+                            async move { GpuContext::new(compat).await.map(Arc::new) },
                             Message::GpuInitialized,
                         )
                     }
@@ -1312,6 +1343,8 @@ impl Application for App {
         let gpu_label = match &self.gpu_init {
             GpuInitState::Probing     => "Checking for a GPU\u{2026}".to_string(),
             GpuInitState::Unavailable => "GPU not available on this system".to_string(),
+            GpuInitState::Ready(ctx) if self.use_gpu =>
+                format!("GPU search enabled ({})", ctx.backend_label()),
             _ if self.use_gpu => "GPU search enabled (faster)".to_string(),
             _ => "Use GPU for search".to_string(),
         };
@@ -1319,6 +1352,20 @@ impl Application for App {
             checkbox(gpu_label, self.use_gpu)
                 .on_toggle(Message::ToggleGpu)
                 .text_size(sc(13.0) as u16),
+        ].align_items(Alignment::Center);
+
+        // Compatibility switch for machines where Vulkan is unavailable or
+        // broken. When checked, the GPU probe only considers non-Vulkan
+        // backends (Metal, DX12, WebGPU, GL); if none work the existing CPU
+        // path is used automatically.
+        let gpu_compat_row: Row<'_, Message> = row![
+            Space::with_width(Length::Fixed(sc(24.0))),
+            checkbox(
+                "Compatibility GPU mode (skip Vulkan)",
+                self.gpu_compat,
+            )
+                .on_toggle(Message::ToggleGpuCompat)
+                .text_size(sc(12.0) as u16),
         ].align_items(Alignment::Center);
 
         // How many matching coordinates to look for before stopping. "0"
@@ -1437,6 +1484,8 @@ impl Application for App {
             .push(all_rotations_row)
             .push(Space::with_height(Length::Fixed(sc(8.0))))
             .push(gpu_row)
+            .push(Space::with_height(Length::Fixed(sc(4.0))))
+            .push(gpu_compat_row)
             .push(Space::with_height(Length::Fixed(sc(8.0))))
             .push(dup_row)
             .push(Space::with_height(Length::Fixed(sc(16.0))))

@@ -142,20 +142,37 @@ pub struct GpuContext {
     /// fallback for backends that do not expose the feature (WebGPU, some OpenGL
     /// compatibility layers).
     use_push_constants: bool,
+    /// Graphics backend selected by wgpu for this device. Shown in the GUI so
+    /// users can tell whether they are on the Vulkan fast path or the
+    /// compatibility fallback.
+    backend: wgpu::Backend,
 }
 
 impl std::fmt::Debug for GpuContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GpuContext")
+            .field("backend", &self.backend)
             .field("use_push_constants", &self.use_push_constants)
             .finish_non_exhaustive()
     }
 }
 
 impl GpuContext {
-    pub async fn new() -> Option<Self> {
+    /// Probe the system for a usable GPU adapter.
+    ///
+    /// `compat` restricts adapter selection to non-Vulkan backends (Metal,
+    /// DX12, WebGPU, GL). This is the GUI's "Compatibility GPU mode" fallback
+    /// for systems whose Vulkan driver is missing or broken. With `compat`
+    /// false, wgpu considers every compiled-in backend, preferring Vulkan on
+    /// platforms where it is available.
+    pub async fn new(compat: bool) -> Option<Self> {
+        let backends = if compat {
+            wgpu::Backends::all().difference(wgpu::Backends::VULKAN)
+        } else {
+            wgpu::Backends::all()
+        };
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
+            backends,
             ..Default::default()
         });
 
@@ -166,6 +183,12 @@ impl GpuContext {
                 force_fallback_adapter: false,
             })
             .await?;
+
+        // Record which graphics API the adapter belongs to before the adapter
+        // handle is consumed by `request_device`. The GUI displays this so a
+        // user can confirm whether the Vulkan fast path or a compatibility
+        // backend (GL/Metal/DX12) was selected.
+        let backend = adapter.get_info().backend;
 
         // Probe for push-constant support before device creation.  This feature
         // is available on Vulkan, DX12, and Metal but NOT on WebGPU or on some
@@ -403,7 +426,20 @@ impl GpuContext {
             staging_buf,
             sentinel_buf,
             use_push_constants: has_push_constants,
+            backend,
         })
+    }
+
+    /// Human-readable name of the graphics API selected by wgpu.
+    pub fn backend_label(&self) -> &'static str {
+        match self.backend {
+            wgpu::Backend::Vulkan         => "Vulkan",
+            wgpu::Backend::Metal          => "Metal",
+            wgpu::Backend::Dx12           => "Direct3D 12",
+            wgpu::Backend::Gl             => "OpenGL",
+            wgpu::Backend::BrowserWebGpu  => "WebGPU",
+            wgpu::Backend::Empty          => "unknown backend",
+        }
     }
 
     /// Write the block data to the GPU buffer.
