@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicI64, Ordering}};
 
 use iced::{
     Application, Command, Element, Event, Length, Subscription, Theme, Alignment, Color,
-    executor, theme, time,
+    executor, theme, time, window,
     keyboard::{self, Key},
     event,
-    widget::{button, checkbox, container, horizontal_rule, mouse_area, radio, row, scrollable, text, text_input, Column, Row, Space},
+    widget::{button, checkbox, container, horizontal_rule, mouse_area, radio, row, scrollable, slider, text, text_input, Column, Row, Space},
 };
 
 use crate::core::{
@@ -191,6 +191,13 @@ pub struct App {
     progress_pos:  Option<Arc<AtomicI64>>,
     /// UI zoom level: 1.0 = default, range 0.5-2.0 in steps of 0.1.
     ui_scale:      f32,
+    /// When true, `ui_scale` is recomputed automatically on window resize so
+    /// the whole UI (including the results box at the bottom) stays visible.
+    /// Manual zooming or pressing the Fit button changes this.
+    auto_fit:      bool,
+    /// Last known logical window size, used by `Message::FitToWindow` and the
+    /// automatic resize handler. Defaults to the startup window size.
+    window_size:   (f32, f32),
     /// Cached spiral shell number `L` for the current search's progress
     /// label, updated incrementally in `Message::SearchProgress` so the
     /// per-callback handler doesn't need to call `sqrt` every time.
@@ -346,6 +353,107 @@ fn fmt_rarity(ln_e: f64) -> (String, String) {
     }
 }
 
+/// Approximate size of the fully expanded UI at 100% zoom. Used only by the
+/// automatic fit calculation: if the window is smaller than this, the UI is
+/// scaled down so the bottom results panel remains visible without scrolling.
+///
+/// These figures track the real layout in `view()`: a 760px content column
+/// plus 18px padding on each side, and the stacked parameter/grid/options/
+/// results sections. They are deliberately a little generous so the fixed
+/// results panel at the bottom never falls below the window edge.
+const FIT_CONTENT_WIDTH:  f32 = 820.0;
+const FIT_CONTENT_HEIGHT: f32 = 1000.0;
+/// The content column's own maximum width at 100% zoom, before any extra grid
+/// columns widen it. Mirrors the `.max_width()` in `view()`.
+const FIT_GRID_CONTENT_WIDTH_BASE: f32 = 760.0;
+/// Width/height added by each grid column/row beyond the default 8x8 grid.
+/// A cell is 32px plus 3px spacing at 100% zoom.
+const FIT_GRID_STEP:        f32 = 35.0;
+const FIT_GRID_BASE_COLS:   f32 = 8.0;
+const FIT_GRID_BASE_ROWS:   f32 = 8.0;
+const MIN_UI_SCALE:         f32 = 0.5;
+const MAX_UI_SCALE:         f32 = 2.0;
+
+/// Size of the expanded UI for a grid of `rows` x `cols` at 100% zoom.
+/// The default 8x8 grid uses the measured base size; larger grids grow by one
+/// 35px cell per extra column/row so the side panel and results box stay
+/// reachable instead of being pushed outside the window.
+fn fit_content_size(rows: usize, cols: usize) -> (f32, f32) {
+    let extra_cols = (cols as f32 - FIT_GRID_BASE_COLS).max(0.0);
+    let extra_rows = (rows as f32 - FIT_GRID_BASE_ROWS).max(0.0);
+    (
+        FIT_CONTENT_WIDTH  + extra_cols * FIT_GRID_STEP,
+        FIT_CONTENT_HEIGHT + extra_rows * FIT_GRID_STEP,
+    )
+}
+
+/// Compute a scale that fits a `content_w` x `content_h` UI in a
+/// `width` x `height` window. The result is rounded down to 5% increments so
+/// resizing feels stable, and never exceeds 100% (auto-fit shrinks, it does not
+/// zoom in for the user).
+fn auto_fit_scale(width: f32, height: f32, content_w: f32, content_h: f32) -> f32 {
+    let by_w = (width - 36.0).max(1.0) / content_w;
+    let by_h = (height - 24.0).max(1.0) / content_h;
+    let raw = by_w.min(by_h).min(1.0).clamp(MIN_UI_SCALE, MAX_UI_SCALE);
+    (raw * 20.0).floor() / 20.0
+}
+
+impl App {
+    /// Resize the grid width, preserving existing cells and clamping to the
+    /// supported 1-16 range. Does not touch the text-input buffer.
+    fn resize_grid_cols(&mut self, n: usize) {
+        let n = n.clamp(1, 16);
+        for layer in &mut self.grid_cells {
+            for row in &mut *layer {
+                row.resize(n, CellState::Unknown);
+            }
+        }
+        self.grid_cols = n;
+    }
+
+    /// Resize the grid height, preserving existing cells and clamping to the
+    /// supported 1-16 range. Does not touch the text-input buffer.
+    fn resize_grid_rows(&mut self, n: usize) {
+        let n = n.clamp(1, 16);
+        for layer in &mut self.grid_cells {
+            layer.resize(n, vec![CellState::Unknown; self.grid_cols]);
+        }
+        self.grid_rows = n;
+    }
+
+    /// Set both the grid width and its text-input buffer (used by the slider).
+    fn set_grid_cols(&mut self, n: usize) {
+        self.resize_grid_cols(n);
+        self.grid_cols_str = self.grid_cols.to_string();
+    }
+
+    /// Set both the grid height and its text-input buffer (used by the slider).
+    fn set_grid_rows(&mut self, n: usize) {
+        self.resize_grid_rows(n);
+        self.grid_rows_str = self.grid_rows.to_string();
+    }
+
+    /// Width of the content column at 100% zoom for the current grid. Extra
+    /// columns beyond the default 8 widen the column by one grid cell each so
+    /// large patterns are not clipped and the side panel stays on screen.
+    fn content_width(&self) -> f32 {
+        let extra_cols = (self.grid_cols as f32 - FIT_GRID_BASE_COLS).max(0.0);
+        FIT_GRID_CONTENT_WIDTH_BASE + extra_cols * FIT_GRID_STEP
+    }
+
+    /// Recompute `ui_scale` for the current window size and grid dimensions
+    /// when auto-fit is enabled. Called on resize and after any grid change so
+    /// the bottom results panel never gets pushed outside the window.
+    fn refit_if_auto(&mut self) {
+        if !self.auto_fit {
+            return;
+        }
+        let (content_w, content_h) = fit_content_size(self.grid_rows, self.grid_cols);
+        let (width, height) = self.window_size;
+        self.ui_scale = auto_fit_scale(width, height, content_w, content_h);
+    }
+}
+
 impl Default for App {
     fn default() -> Self {
         let cols = 8usize;
@@ -373,6 +481,8 @@ impl Default for App {
             search_start:  None,
             progress_pos:  None,
             ui_scale:      1.0,
+            auto_fit:      true,
+            window_size:   (800.0, 650.0),
             area_label_l:           0,
             area_label_next_thresh: 1,
             gpu_init: GpuInitState::NotProbed,
@@ -390,6 +500,10 @@ pub enum Message {
     TypeChanged(BedrockType),
     GridColsChanged(String),
     GridRowsChanged(String),
+    /// Set the number of grid columns from the horizontal size slider.
+    GridColsSlid(usize),
+    /// Set the number of grid rows from the horizontal size slider.
+    GridRowsSlid(usize),
     GridYChanged(usize),
     GridOffsetXChanged(String),
     GridOffsetZChanged(String),
@@ -424,6 +538,10 @@ pub enum Message {
     SearchDone(Result<(Vec<(i32, i32)>, bool), String>),
     ZoomIn,
     ZoomOut,
+    /// Re-enable automatic zoom and fit the UI to the last known window size.
+    FitToWindow,
+    /// The window was resized (or first opened) at this logical size.
+    WindowResized(f32, f32),
     /// Set every Unknown cell in the focused Y-layer to NonBedrock.
     FillUnknownNonBedrockLayer,
     /// Clear all cells across all Y-layers back to Unknown.
@@ -451,25 +569,33 @@ impl Application for App {
     fn theme(&self) -> Theme { Theme::custom("Bedrock Dark".to_string(), custom_palette()) }
 
     fn subscription(&self) -> Subscription<Message> {
-        let keyboard_sub = event::listen_with(|event, _| {
-            if let Event::Keyboard(keyboard::Event::KeyPressed {
-                key,
-                modifiers,
-                ..
-            }) = event
-                && modifiers.control()
-                && let Key::Character(c) = &key
-            {
-                return match c.as_str() {
-                    "+" | "=" => Some(Message::ZoomIn),
-                    "-"       => Some(Message::ZoomOut),
-                    _         => None,
-                };
+        let window_sub = event::listen_with(|event, _| {
+            match event {
+                Event::Keyboard(keyboard::Event::KeyPressed {
+                    key,
+                    modifiers,
+                    ..
+                }) if modifiers.control() => {
+                    if let Key::Character(c) = &key {
+                        return match c.as_str() {
+                            "+" | "=" => Some(Message::ZoomIn),
+                            "-"       => Some(Message::ZoomOut),
+                            _         => None,
+                        };
+                    }
+                    None
+                }
+                Event::Window(_, window::Event::Opened { size, .. }) => {
+                    Some(Message::WindowResized(size.width, size.height))
+                }
+                Event::Window(_, window::Event::Resized { width, height }) => {
+                    Some(Message::WindowResized(width as f32, height as f32))
+                }
+                _ => None,
             }
-            None
         });
 
-        let mut subs = vec![keyboard_sub];
+        let mut subs = vec![window_sub];
 
         if let Some(progress_pos) = self.progress_pos.clone() {
             // While searching, tick every 150 ms and read the shared atomic.
@@ -509,27 +635,29 @@ impl Application for App {
             }
 
             Message::GridColsChanged(s) => {
-                self.grid_cols_str = s.clone();
                 if let Ok(n) = s.parse::<usize>() {
-                    let n = n.clamp(1, 16);
-                    for layer in &mut self.grid_cells {
-                        for row in &mut *layer {
-                            row.resize(n, CellState::Unknown);
-                        }
-                    }
-                    self.grid_cols = n;
+                    self.resize_grid_cols(n);
+                    self.refit_if_auto();
                 }
+                self.grid_cols_str = s;
                 Command::none()
             }
             Message::GridRowsChanged(s) => {
-                self.grid_rows_str = s.clone();
                 if let Ok(n) = s.parse::<usize>() {
-                    let n = n.clamp(1, 16);
-                    for layer in &mut self.grid_cells {
-                        layer.resize(n, vec![CellState::Unknown; self.grid_cols]);
-                    }
-                    self.grid_rows = n;
+                    self.resize_grid_rows(n);
+                    self.refit_if_auto();
                 }
+                self.grid_rows_str = s;
+                Command::none()
+            }
+            Message::GridColsSlid(n) => {
+                self.set_grid_cols(n);
+                self.refit_if_auto();
+                Command::none()
+            }
+            Message::GridRowsSlid(n) => {
+                self.set_grid_rows(n);
+                self.refit_if_auto();
                 Command::none()
             }
             Message::GridYChanged(idx)     => { self.grid_y_idx    = idx; Command::none() }
@@ -556,6 +684,7 @@ impl Application for App {
                 self.grid_cols_str = new_cols.to_string();
                 // Keep y-index in bounds (it always stays valid since we never
                 // change the number of Y-layers, just rows/cols).
+                self.refit_if_auto();
                 Command::none()
             }
 
@@ -567,6 +696,7 @@ impl Application for App {
                 self.grid_cols     = new_cols;
                 self.grid_rows_str = new_rows.to_string();
                 self.grid_cols_str = new_cols.to_string();
+                self.refit_if_auto();
                 Command::none()
             }
 
@@ -802,11 +932,23 @@ impl Application for App {
             }
 
             Message::ZoomIn => {
-                self.ui_scale = (self.ui_scale + 0.1).min(2.0);
+                self.auto_fit = false;
+                self.ui_scale = (self.ui_scale + 0.1).min(MAX_UI_SCALE);
                 Command::none()
             }
             Message::ZoomOut => {
-                self.ui_scale = (self.ui_scale - 0.1).max(0.5);
+                self.auto_fit = false;
+                self.ui_scale = (self.ui_scale - 0.1).max(MIN_UI_SCALE);
+                Command::none()
+            }
+            Message::FitToWindow => {
+                self.auto_fit = true;
+                self.refit_if_auto();
+                Command::none()
+            }
+            Message::WindowResized(w, h) => {
+                self.window_size = (w, h);
+                self.refit_if_auto();
                 Command::none()
             }
 
@@ -864,9 +1006,18 @@ impl Application for App {
         let sc = |v: f32| v * s;
 
         // Zoom controls (top-right corner)
+        let zoom_label = if self.auto_fit {
+            format!("Zoom: {:.0}% (auto)", self.ui_scale * 100.0)
+        } else {
+            format!("Zoom: {:.0}%", self.ui_scale * 100.0)
+        };
         let zoom_row = row![
-            text(format!("Zoom: {:.0}%", self.ui_scale * 100.0)).size(sc(12.0) as u16),
+            text(zoom_label).size(sc(12.0) as u16),
             Space::with_width(Length::Fixed(sc(6.0))),
+            button(text("Fit").size(sc(12.0) as u16))
+                .on_press(Message::FitToWindow)
+                .style(theme::Button::Secondary)
+                .padding([sc(3.0) as u16, sc(8.0) as u16]),
             button(text("\u{2212}").size(sc(14.0) as u16))
                 .on_press(Message::ZoomOut)
                 .style(theme::Button::Secondary)
@@ -940,6 +1091,29 @@ impl Application for App {
                 .padding(sc(5.0) as u16),
         ].spacing(sc(6.0) as u16).align_items(Alignment::Center);
 
+        // Horizontal drag bars for the grid dimensions. The numeric inputs
+        // above stay available for precise values; these make coarse resizing
+        // a single click-and-drag.
+        let size_sliders = row![
+            text("").size(sc(11.0) as u16).width(panel_label_w),
+            Column::new()
+                .spacing(sc(2.0) as u16)
+                .push(row![
+                    text("Cols").size(sc(11.0) as u16).width(Length::Fixed(sc(30.0))),
+                    slider(1u8..=16u8, self.grid_cols as u8, |v| Message::GridColsSlid(v as usize))
+                        .step(1u8)
+                        .width(Length::Fixed(sc(110.0)))
+                        .height(sc(14.0)),
+                ].spacing(sc(4.0) as u16).align_items(Alignment::Center))
+                .push(row![
+                    text("Rows").size(sc(11.0) as u16).width(Length::Fixed(sc(30.0))),
+                    slider(1u8..=16u8, self.grid_rows as u8, |v| Message::GridRowsSlid(v as usize))
+                        .step(1u8)
+                        .width(Length::Fixed(sc(110.0)))
+                        .height(sc(14.0)),
+                ].spacing(sc(4.0) as u16).align_items(Alignment::Center)),
+        ].spacing(sc(4.0) as u16).align_items(Alignment::Start);
+
         let offset_row = row![
             text("Offset").size(sc(12.0) as u16).width(panel_label_w),
             text("X").size(sc(12.0) as u16),
@@ -955,6 +1129,15 @@ impl Application for App {
                 .width(Length::Fixed(sc(48.0)))
                 .padding(sc(5.0) as u16),
         ].spacing(sc(6.0) as u16).align_items(Alignment::Center);
+
+        // Offset explanation: answers the long-standing "what is the offset
+        // for?" note. It shifts the pattern's top-left cell relative to every
+        // candidate coordinate; it does not move the search center.
+        let offset_help = Column::new()
+            .spacing(sc(1.0) as u16)
+            .push(text("Offset = pattern's top-left cell").size(sc(10.0) as u16))
+            .push(text("relative to each candidate position.").size(sc(10.0) as u16))
+            .push(text("It does not move the search center.").size(sc(10.0) as u16));
 
         // Y-layer tab strip. Tabs marked with * contain at least one non-Unknown cell.
         let ys = y_values(self.bedrock_type);
@@ -1098,7 +1281,12 @@ impl Application for App {
         let grid_panel: Column<'_, Message> = Column::new()
             .spacing(sc(16.0) as u16)
             .width(Length::Shrink)
-            .push(Column::new().spacing(sc(6.0) as u16).push(size_row).push(offset_row))
+            .push(Column::new()
+                .spacing(sc(6.0) as u16)
+                .push(size_row)
+                .push(size_sliders)
+                .push(offset_row)
+                .push(offset_help))
             .push(y_row)
             .push(Column::new().spacing(sc(6.0) as u16).push(rotate_row).push(edit_row))
             .push(legend_and_rarity);
@@ -1215,7 +1403,7 @@ impl Application for App {
         let content = Column::new()
             .spacing(0)
             .padding(sc(18.0) as u16)
-            .max_width(sc(760.0))
+            .max_width(sc(self.content_width()))
 
             // Title bar
             .push(
