@@ -257,3 +257,11 @@ time ./target/release/bedrockformation 556677889 -10000:-10000 roof \
 
 - [Developer-Mike](https://github.com/Developer-Mike) for the original Java implementation and RNG reverse-engineering
 - Rust port, bug fixes, performance work, GUI, GPU acceleration, and everything else in-between by [akai-hana](https://github.com/akai-hana) <sub>*AKA. me :-)*</sub> and commissioned by [More$!@#%](https://github.com/MoreOrgasm) <sub>sorry, not allowed to spell that one :-(</sub>
+
+---
+
+<div align="center">
+
+</> w/ <3 @ [akai_hana](https://github.com/akai-hana)
+
+</div>
